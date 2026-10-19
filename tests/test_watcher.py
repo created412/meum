@@ -36,7 +36,9 @@ def snap(brity=True, goe=True, goe_notes=(), popups=()):
 def make(**over):
     cfg = dict(CFG)
     cfg.update(over)
-    return W.Watcher(cfg)
+    w = W.Watcher(cfg)
+    w._last_run = datetime.now()   # 실제 기록(마지막 정리 시각)에 휘둘리지 않게
+    return w
 
 
 fails = []

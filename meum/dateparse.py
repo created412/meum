@@ -34,7 +34,16 @@ _REL_DAY = [
     (re.compile(r"모레|내일모레"), 2),
     (re.compile(r"글피"), 3),
 ]
-_REL_WEEK = re.compile(r"(이번\s*주|금주|다음\s*주|차주|담주|내주)\s*([월화수목금토일])?\s*요?일?")
+# '내주·담주·금주' 는 앞에 한글이 붙어 있으면 다른 낱말의 일부다.
+# ('보내주세요' 의 '내주' 를 '다음 주' 로 읽어, 날짜가 없는 쪽지가 다음 주
+#  금요일로 잡혔다 — 실측. '지금주의' 같은 것도 같은 이유로 막는다)
+_REL_WEEK = re.compile(
+    r"(이번\s*주|(?<![가-힣])금주|다음\s*주|(?<![가-힣])차주|"
+    r"(?<![가-힣])담주|(?<![가-힣])내주)\s*([월화수목금토일])?\s*요?일?")
+
+# 요일만 쓴 경우 — '금요일까지', '목요일 3시'.
+# 앞에 '이번 주/다음 주' 가 없으면 **가장 가까운 그 요일**(오늘 포함)로 본다.
+_BARE_WD = re.compile(r"(?<![가-힣])([월화수목금토일])요일")
 _REL_MONTH_END = re.compile(r"(이번\s*달|이달|당월|금월)\s*말|월말")
 
 # 마감 신호
@@ -96,6 +105,11 @@ def _extract_time(text: str) -> Optional[time]:
     m = _T_24H.search(text)
     if m:
         h, mi = int(m.group(1)), int(m.group(2) or 0)
+        # 오전·오후 없이 '1시~6시' 라고 쓰면 오후다. 학교 쪽지에서 새벽
+        # 마감은 없다('목요일 3시까지' 가 새벽 3시로 잡혔다 — 실측).
+        # 7시 이후는 아침 일정(7시 반 등교 지도 등)일 수 있어 그대로 둔다.
+        if 1 <= h <= 6:
+            h += 12
         if 0 <= h <= 23 and 0 <= mi <= 59:
             return time(h, mi)
     return None
@@ -152,6 +166,12 @@ def _extract_date(text: str, base: date) -> tuple:
             monday += timedelta(days=7)
         target = monday + timedelta(days=WEEKDAYS[wd]) if wd else monday + timedelta(days=4)
         return target, m.group(0)
+
+    m = _BARE_WD.search(text)
+    if m:
+        wd = WEEKDAYS[m.group(1)]
+        ahead = (wd - base.weekday()) % 7          # 0 = 오늘이 그 요일
+        return base + timedelta(days=ahead), m.group(0)
 
     if _REL_MONTH_END.search(text):
         nxt = date(base.year + (base.month == 12), (base.month % 12) + 1, 1)

@@ -164,7 +164,7 @@ class CalendarWindow:
                   relief="flat", command=self._import_ics).pack(side="right", padx=6)
         tk.Button(head, text="+ 학사일정 추가", font=self.f["btn"], relief="flat",
                   command=self._add_event).pack(side="right", padx=6)
-        tk.Button(head, text="+ 메모", font=self.f["btn"], relief="flat",
+        tk.Button(head, text="+ 할 일·메모", font=self.f["btn"], relief="flat",
                   command=self._add_memo).pack(side="right", padx=6)
 
         body = tk.Frame(self.root, bg=BG)
@@ -398,6 +398,13 @@ class CalendarWindow:
                 rm.pack(anchor="e")
                 rm.bind("<Button-1>",
                         lambda e, i=raw["event_id"]: self._del_event(i))
+            elif (raw.get("source") or "") == "manual":
+                sub = "직접 입력"
+                rm = tk.Label(card, text="삭제", font=self.f["item"], bg=BG,
+                              fg="#b91c1c", cursor="hand2")
+                rm.pack(anchor="e")
+                rm.bind("<Button-1>",
+                        lambda e, i=raw["task_id"]: self._del_task(i))
             else:
                 who = raw.get("src_sender") or (raw.get("requester") or "")
                 origin = "GOE" if (raw.get("src_from") == "goe") else "브리티"
@@ -433,13 +440,23 @@ class CalendarWindow:
 
     def _add_memo(self):
         """고른 날짜에 메모 한 줄을 적는다 — 달력 앱처럼."""
-        d = self.selected
-        text = ask_text(self.root, "메모",
-                        f"{d.month}월 {d.day}일 ({WEEK_KO[d.weekday()]}) 메모")
-        if not text or not text.strip():
+        from . import entry
+        res = entry.ask_entry(self.root, day=self.selected)
+        if not res:
+            return
+        entry.save(res)
+        self.selected = res["day"]
+        self.y, self.m = res["day"].year, res["day"].month
+        self.refresh()
+
+    def _del_task(self, task_id: int):
+        if not messagebox.askyesno(APP_NAME, "직접 넣은 이 할 일을 지울까요?",
+                                   parent=self.root):
             return
         st = State()
-        st.add_memo(d.isoformat(), text.strip())
+        st.con.execute("DELETE FROM tasks WHERE task_id=? AND source='manual'",
+                       (task_id,))
+        st.con.commit()
         st.close()
         self.refresh()
 

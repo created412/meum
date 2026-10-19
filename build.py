@@ -119,6 +119,13 @@ VSVersionInfo(
         shutil.copy2(first, out / "★ 처음이라면.txt")
 
     # 연결이 안 될 때 두 번 클릭으로 진단 보고서를 만드는 배치
+    # 지우기 — 폴더만 지우면 바로가기·자동 실행·기록이 남는다
+    (out / "메움 지우기.bat").write_bytes(
+        "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
+        "cd /d \"%~dp0\"\r\n"
+        "start \"\" \"메움.exe\" --uninstall\r\n".encode("utf-8"))
+
     doctor_bat = ROOT / "진단하기.bat"
     if doctor_bat.exists():
         shutil.copy2(doctor_bat, out / "진단하기.bat")

@@ -231,13 +231,20 @@ class Widget:
                               ("―", self._minimize_panel, None),
                               ("📌", self._toggle_pin, None),
                               ("↻", self.refresh, None),
-                              ("📅", self._open_calendar, None)):
+                              ("📅", self._open_calendar, None),
+                              ("＋", self._add_entry, None)):
             b = tk.Label(btns, text=txt, font=self.f["tab"], bg=HEAD_BG,
                          fg=HEAD_SUB, cursor="hand2")
             b.pack(side="right", padx=5)
             b.bind("<Button-1>", lambda e, c=cmd: c())
             b.bind("<Enter>", lambda e, w=b: w.configure(fg=HEAD_FG))
             b.bind("<Leave>", lambda e, w=b: w.configure(fg=HEAD_SUB))
+            if cmd == self._add_entry:
+                # 직접 넣기는 눈에 띄어야 쓴다 — 파란 단추로
+                b.configure(text="＋ 추가", bg="#2563eb", fg="white",
+                            font=self.f["btn"], padx=6)
+                b.bind("<Enter>", lambda e, w=b: w.configure(bg="#1d4ed8"))
+                b.bind("<Leave>", lambda e, w=b: w.configure(bg="#2563eb"))
 
         # 아랫줄: 할 일 개수와 배지를 같은 줄에 나란히 (겹치지 않게)
         row2 = tk.Frame(head, bg=HEAD_BG)
@@ -1553,21 +1560,31 @@ class Widget:
         self.refresh()
 
     def _memo_popup(self, day):
-        """달력 날짜를 두 번 누르면 그 날 메모를 적는다 — 달력 앱처럼."""
-        from .calendar_view import ask_text
-        label = f"{day.month}월 {day.day}일 ({WEEKDAY[day.weekday()]})"
-        text = ask_text(self.root, APP_NAME, f"{label} 메모")
-        if not text or not text.strip():
+        """달력 날짜를 두 번 누르면 그 날 할 일·메모를 넣는다 — 달력 앱처럼."""
+        self._add_entry(day)
+
+    def _add_entry(self, day=None):
+        """
+        할 일·메모를 직접 넣는다 (머리의 ＋, 달력 두 번 클릭).
+
+        쪽지에서 날짜를 다 잡아낼 수는 없다. 못 잡은 것은 여기서 넣으면
+        쪽지 할 일과 똑같이 목록·빨간 판·마감 알림에 나온다.
+        """
+        from . import entry
+        day = day or getattr(self, "day_filter", None) or date.today()
+        res = entry.ask_entry(self.root, day=day)
+        if not res:
             return
         try:
-            st = State()
-            st.add_memo(day.isoformat(), text.strip())
-            st.close()
+            entry.save(res)
         except Exception as e:
-            self._gs_note = f"메모를 저장하지 못했습니다: {e}"
+            self._gs_note = f"저장하지 못했습니다: {e}"
             self._paint_status()
             return
+        self._gs_note = ("메모를 적어 두었습니다" if res["kind"] == "memo"
+                         else "할 일을 넣었습니다 · " + entry.describe(res["day"], res["time"]))
         self.refresh()
+        self._paint_status()
 
     def _pick_day(self, day):
         self.day_filter = None if day == self.day_filter else day
@@ -1584,6 +1601,15 @@ class Widget:
 
     # ---- 원래 쪽지 열기 ----
     def _open_original(self, r: dict):
+        if (r.get("source") or "") == "manual":
+            from . import entry
+            due = r.get("due_at") or ""
+            day = date.fromisoformat(due[:10]) if due else date.today()
+            res = entry.ask_entry(self.root, day=day, task=r)
+            if res:
+                entry.edit(r, res)
+                self.refresh()
+            return
         src = (r.get("src_from") or r.get("source") or "brity")
         label = "GOE메신저" if src == "goe" else "브리티"
         self._gs_note = f"{label}에서 원래 쪽지를 찾는 중…"

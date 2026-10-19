@@ -153,6 +153,10 @@ def main() -> int:
     p.add_argument("--trigger", default="manual",
                    choices=["manual", "daily", "logon", "extra", "watch"])
     p.add_argument("--setup", action="store_true", help="처음 설정 화면 열기")
+    p.add_argument("--yes", action="store_true",
+                   help="--uninstall 과 함께: 묻지 않고 지운다 (학교 일괄 삭제용)")
+    p.add_argument("--keep-data", action="store_true",
+                   help="--uninstall --yes 와 함께: 할 일·메모 기록은 남긴다")
     p.add_argument("--autostart", action="store_true",
                    help=argparse.SUPPRESS)   # 로그인 자동 실행이 붙이는 표시
     p.add_argument("--demo", action="store_true",
@@ -181,6 +185,13 @@ def main() -> int:
     # 띄우지 않고, 남아 있는 자동 실행 등록을 걷어 낸 뒤 끝낸다.
     # (예전 판이 걸어 둔 것들 — 10분마다 되살리기·로그인 실행 — 이 새 판에서도
     #  계속 패널을 띄우는 일을 막는다. 시연 모드는 실제 설정이 아니므로 제외)
+    if not args.demo and not args.uninstall:
+        try:
+            from meum import uninstall as _un
+            _un.register_in_apps()
+        except Exception:
+            pass
+
     if not args.demo:
         _cfg0 = config.load()
         _auto = bool(_cfg0.get("autostart", False))
@@ -237,9 +248,8 @@ def main() -> int:
     from meum import wizard
 
     if args.uninstall:
-        wizard.unregister_task()
-        out("자동 실행 등록을 해제했습니다. (설정과 기록은 남아 있습니다)")
-        return 0
+        from meum import uninstall
+        return uninstall.run(silent=args.yes, keep_data=args.keep_data)
 
     # 처음 실행이거나 --setup 이면 마법사
     if args.setup or (not wizard.is_configured() and args.trigger == "manual"
