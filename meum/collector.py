@@ -34,6 +34,9 @@ DETAIL_TITLE = "쪽지"
 WIDGET_CLASS = "Chrome_WidgetWin_1"
 RENDER_CLASS = "Chrome_RenderWidgetHostHWND"
 
+# '쪽지' 화면으로 가는 왼쪽 단추. 브리티 판올림으로 이름이 바뀌어 새 이름부터 찾는다.
+NOTE_BUTTONS = ("쪽지 메뉴", "쪽지")
+
 DT_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})\b")
 MMDD_RE = re.compile(r"^(\d{1,2})-(\d{1,2})$")
 HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -169,6 +172,8 @@ def brity_windows() -> list:
                 # 브리티로 착각한다(실측: 메뉴가 '파일/편집/보기'인 엉뚱한 창).
                 return True
             l, t, r, b = win32gui.GetWindowRect(h)
+            if win32gui.IsIconic(h):         # 최소화하면 199x34 로 나온다(실측) — 펼친 크기로 본다
+                l, t, r, b = win32gui.GetWindowPlacement(h)[4]
             w, ht = r - l, b - t
             if w < 200 or ht < 200:          # 풍선 도움말 따위는 거른다
                 return True
@@ -234,6 +239,13 @@ def window_is_app(hwnd: int) -> bool:
     '항상 위' 단추만 있고 쪽지 목록이 없었다).
 
     본창에는 쪽지 목록(ListControl)이나 '쪽지' 이동 단추가 반드시 있다.
+
+    브리티 2.1.98.11(2026-12-17 실측)은 본창 제목 줄에도 '알림 끄기'·'항상 위'
+    가 있고, 표식들은 12단계보다 깊은 곳(15~18)에 있다. 위의 다른 선생님 PC
+    창도 실은 본창이었을 수 있다(당시 진단이 12단계까지만 봤다).
+    그래서 **본창에만 있는 표식**은 깊은 곳까지 찾아 그것부터 믿는다.
+    나머지 판정은 그대로 둔다 — 열어 둔 쪽지 창이 본창보다 커서 먼저
+    걸리는데, '항상 위' 로 걸러진다.
     """
     try:
         wake_accessibility(hwnd)
@@ -242,16 +254,23 @@ def window_is_app(hwnd: int) -> bool:
             return False
 
         hit = False
-        for x, _d in _walk(root, maxdepth=12):
+        popup = False
+        for x, d in _walk(root, maxdepth=25):
             try:
                 ct = x.ControlTypeName
                 nm = (x.Name or "").strip()
             except Exception:
                 continue
 
-            # 알림 팝업에만 있는 것들 — 보이면 본창이 아니다
+            if (ct == "ButtonControl" and nm == "쪽지 메뉴") or \
+                    (ct == "TabItemControl" and nm in ("받은 쪽지함", "보낸 쪽지함")):
+                return True
+            if d > 12:
+                continue
+
+            # 예전 브리티에서는 알림 팝업에만 있던 것들 — 보이면 본창이 아니다
             if ct == "ButtonControl" and nm in ("알림 끄기", "항상 위"):
-                return False
+                popup = True
 
             if ct == "ListControl":
                 hit = True
@@ -259,11 +278,9 @@ def window_is_app(hwnd: int) -> bool:
                 # '로그인' 이면 로그인 화면이지만 그래도 본창이다.
                 # (로그인이 필요하다는 안내는 _assert_signed_in 이 따로 해 준다)
                 hit = True
-            elif ct == "TabItemControl" and nm in ("받은 쪽지함", "보낸 쪽지함"):
-                hit = True
             elif ct == "GroupControl" and nm in ("GNB", "Top menu"):
                 hit = True
-        return hit
+        return hit and not popup
     except Exception:
         return False
 
@@ -640,8 +657,12 @@ class BrityCollector:
         root = self._root()
         lst = _find_first(root, lambda x: x.ControlTypeName == "ListControl")
         if lst is None:
-            btn = _find_first(root, lambda x: x.ControlTypeName == "ButtonControl"
-                              and _name(x) == "쪽지")
+            btn = None
+            for want in NOTE_BUTTONS:
+                btn = _find_first(root, lambda x: x.ControlTypeName == "ButtonControl"
+                                  and _name(x) == want)
+                if btn is not None:
+                    break
             if btn is not None:
                 r = btn.BoundingRectangle
                 self._click(r.left + (r.right - r.left) // 2,
