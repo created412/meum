@@ -378,6 +378,19 @@ class State:
             "SELECT 1 FROM runs WHERE status='ok' AND started_at >= ? LIMIT 1",
             (cutoff,)).fetchone() is not None
 
+    def run_in_progress(self, minutes: int = 15) -> bool:
+        """
+        정리가 지금 돌고 있는가 — 끝나지 않은 실행이 최근에 시작됐는가.
+
+        감시가 부른 정리는 15분이면 끊으므로, 그보다 오래된 '도는 중' 기록은
+        중간에 꺼져 남은 것으로 본다.
+        """
+        cutoff = (datetime.now() - timedelta(minutes=minutes)).isoformat(
+            timespec="seconds")
+        return self.con.execute(
+            "SELECT 1 FROM runs WHERE status='running' AND started_at >= ? LIMIT 1",
+            (cutoff,)).fetchone() is not None
+
     def ran_successfully_today(self) -> bool:
         today = datetime.now().date().isoformat()
         r = self.con.execute(

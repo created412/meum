@@ -20,8 +20,70 @@ from typing import Callable, List, Optional
 
 from . import WINDOW_PANEL, calendar_sync, config, extractor as extractor_mod, ui
 from .collector import (BrityCollector, CollectorError, ListedNote,
-                        NotSignedInError)
+                        NoteDetail, NotSignedInError)
 from .state import State
+
+
+def store_note(state: State, ex, note: ListedNote,
+               detail: Optional[NoteDetail]) -> List[dict]:
+    """
+    브리티 쪽지 한 건을 기록에 넣고 할 일을 뽑아 '승인 대기'로 넣는다.
+
+    정리 실행과 '함께 읽기'(선생님이 직접 여신 쪽지, coread.py)가 이 길 하나를
+    같이 쓴다. 저장하는 모양이 둘로 갈리면 같은 쪽지를 두 번 정리하게 된다.
+
+    detail 이 없으면(본문을 못 읽었으면) 목록 미리보기로 대신한다.
+    """
+    if detail:
+        subject = detail.subject or note.preview
+        body = detail.body
+        sender = detail.sender or note.sender
+        org = detail.sender_org
+        received = detail.received_at or note.approx_dt or datetime.now()
+        msg_id = detail.msg_id
+        attachments = ", ".join(detail.attachments)
+    else:
+        subject = note.preview
+        body = note.preview
+        sender = note.sender
+        org = ""
+        received = note.approx_dt or datetime.now()
+        msg_id = note.list_key
+        attachments = "첨부있음" if note.has_attach else ""
+
+    thread_key = extractor_mod.normalize_thread_key(subject, sender)
+    state.upsert_message({
+        "source": "brity",
+        "msg_id": msg_id,
+        "list_key": note.list_key,
+        "thread_key": thread_key,
+        "subject": subject[:200],
+        "sender": sender,
+        "sender_org": org,
+        "received_at": received.isoformat(timespec="seconds"),
+        "body_latest": extractor_mod.strip_quotes(body),
+        "body_raw": body,
+        "attachments": attachments,
+        "processed_at": datetime.now().isoformat(timespec="seconds"),
+    })
+
+    items: List[dict] = []
+    for t in ex.extract(subject=subject, body=body, sender=sender,
+                        sender_org=org, received_at=received):
+        row = t.to_row(msg_id, thread_key, "pending")
+        # 추출 즉시 보관한다.
+        # 저장하지 않으면 교사가 검토 창을 취소했을 때 결과가 사라지고,
+        # 쪽지는 이미 처리됨으로 기록되어 다시 잡히지 않는다.
+        row["task_id"] = state.add_task(row)
+        items.append(row)
+    return items
+
+
+def pick_auto(cfg: dict, items: List[dict]) -> List[dict]:
+    """화면 없이 정리할 때 바로 확정하는 것 — 마감일이 있고 확신도가 높은 할 일만."""
+    return [i for i in items
+            if i.get("due_at")
+            and float(i.get("confidence") or 0) >= cfg.get("auto_approve_confidence", 0.85)]
 
 
 def setup_logging() -> logging.Logger:
@@ -134,10 +196,7 @@ class Runner:
             offered = items
 
             if self.headless:
-                approved = [i for i in offered
-                            if i.get("due_at")
-                            and float(i.get("confidence") or 0) >= self.cfg.get(
-                                "auto_approve_confidence", 0.85)]
+                approved = pick_auto(self.cfg, offered)
             else:
                 approved = ui.review_tasks(
                     offered, auto_threshold=self.cfg.get("auto_approve_confidence", 0.85))
@@ -296,48 +355,7 @@ class Runner:
                 detail = None
                 if use_full and i <= limit:
                     detail = collector.open_and_read(note)
-
-                if detail:
-                    subject = detail.subject or note.preview
-                    body = detail.body
-                    sender = detail.sender or note.sender
-                    org = detail.sender_org
-                    received = detail.received_at or note.approx_dt or datetime.now()
-                    msg_id = detail.msg_id
-                    attachments = ", ".join(detail.attachments)
-                else:
-                    subject = note.preview
-                    body = note.preview
-                    sender = note.sender
-                    org = ""
-                    received = note.approx_dt or datetime.now()
-                    msg_id = note.list_key
-                    attachments = "첨부있음" if note.has_attach else ""
-
-                thread_key = extractor_mod.normalize_thread_key(subject, sender)
-                self.state.upsert_message({
-                    "source": "brity",
-                    "msg_id": msg_id,
-                    "list_key": note.list_key,
-                    "thread_key": thread_key,
-                    "subject": subject[:200],
-                    "sender": sender,
-                    "sender_org": org,
-                    "received_at": received.isoformat(timespec="seconds"),
-                    "body_latest": extractor_mod.strip_quotes(body),
-                    "body_raw": body,
-                    "attachments": attachments,
-                    "processed_at": datetime.now().isoformat(timespec="seconds"),
-                })
-
-                for t in ex.extract(subject=subject, body=body, sender=sender,
-                                    sender_org=org, received_at=received):
-                    row = t.to_row(msg_id, thread_key, "pending")
-                    # 추출 즉시 보관한다.
-                    # 저장하지 않으면 교사가 검토 창을 취소했을 때 결과가 사라지고,
-                    # 쪽지는 이미 처리됨으로 기록되어 다시 잡히지 않는다.
-                    row["task_id"] = self.state.add_task(row)
-                    items.append(row)
+                items.extend(store_note(self.state, ex, note, detail))
 
                 if prog:
                     prog.step(i, f"({i}/{len(fresh)}) {label}")

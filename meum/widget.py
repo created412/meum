@@ -204,6 +204,7 @@ class Widget:
         self.root.after(8000, self._check_alarms)   # 켜지고 잠시 뒤 첫 점검
         self.root.after(REFRESH_MS, self._tick)
         self._start_watch()
+        self._start_colors()
 
     # ------------------------------------------------------------------
     # 뼈대
@@ -343,6 +344,12 @@ class Widget:
                        font=self.f["small"], bg=CARD_BG, fg=MUTED,
                        activebackground=CARD_BG,
                        command=self._toggle_autostart).pack(side="left")
+        # 브리티 받은 쪽지함 줄에 마감 색 — 고르지 않아도 처음엔 켜져 있다
+        self.color_var = tk.BooleanVar(value=bool(self.cfg.get("overlay_enabled", True)))
+        tk.Checkbutton(tail, text="브리티에 색 표시", variable=self.color_var,
+                       font=self.f["small"], bg=CARD_BG, fg=MUTED,
+                       activebackground=CARD_BG,
+                       command=self._toggle_colors).pack(side="left")
         tk.Label(tail, text=f"{APP_NAME} · {APP_TAGLINE_SHORT}",
                  font=self.f["small"], bg=CARD_BG, fg=FAINT,
                  anchor="e").pack(side="right", fill="x", expand=True)
@@ -516,6 +523,11 @@ class Widget:
                 self.watcher.stop()
         except Exception:
             pass
+        try:
+            if getattr(self, "colors", None):
+                self.colors.close()          # 색도 함께 거둔다
+        except Exception:
+            pass
         self.root.destroy()
 
     def _hwnd(self):
@@ -617,6 +629,88 @@ class Widget:
                 pass
 
         threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # 브리티에 색 표시 — 받은 쪽지함 줄에 마감 색을 겹쳐 그린다 (overlay.py)
+    # ------------------------------------------------------------------
+    def _start_colors(self):
+        self.colors = None
+        self._coread_lock = threading.Lock()
+        try:
+            from . import overlay
+            self.colors = overlay.Switch(
+                self.cfg, lambda: overlay.Painter(overlay.panel_days,
+                                                  on_note_opened=self._note_opened,
+                                                  log=self._colors_log))
+        except Exception as e:
+            # 색을 못 칠해도 패널은 그대로 써야 한다
+            self._colors_log(f"색 표시를 켜지 못함: {type(e).__name__}")
+
+    def _note_opened(self, note_hwnd: int, main_hwnd):
+        """
+        브리티에 쪽지 창이 새로 떴다(색칠 스레드에서 불린다) — 함께 읽는다.
+
+        선생님이 여신 쪽지를 기다리지 않고 바로 기록에 넣어, 그 줄에 색이 곧
+        붙게 한다. 창을 읽기만 하고 누르거나 닫지 않는다(coread.py).
+        """
+        def work():
+            added = 0
+            with self._coread_lock:          # 한 번에 하나씩
+                try:
+                    from .collector import BrityCollector
+                    from . import coread
+                    with BrityCollector.init_thread():
+                        added = coread.handle(note_hwnd, main_hwnd, self.cfg,
+                                              log=self._colors_log)
+                except Exception as e:
+                    self._colors_log(f"함께 읽기 실패: {type(e).__name__}")
+            if added:
+                try:
+                    self.root.after(0, lambda: self._after_coread(added))
+                except Exception:
+                    pass
+
+        threading.Thread(target=work, name="meum-coread", daemon=True).start()
+
+    def _after_coread(self, added: int):
+        self.refresh()                        # 패널도, 브리티 색도 다시
+        self.status.configure(
+            text=f"{datetime.now():%H:%M} 여신 쪽지에서 할 일 {added}건")
+
+    def _colors_log(self, msg: str):
+        """색 표시·함께 읽기 기록. 정리를 한 번도 안 돌렸어도 로그 파일에 남긴다(진단용)."""
+        try:
+            from .app import setup_logging
+            setup_logging().info(msg)
+        except Exception:
+            pass
+
+    def _toggle_colors(self):
+        """발치의 '브리티에 색 표시'. 끄면 색을 바로 거둔다."""
+        import os as _os
+        on = bool(self.color_var.get())
+        if self.colors is None:
+            self.color_var.set(False)
+            self._gs_note = "이 컴퓨터에서는 색 표시를 쓸 수 없습니다"
+            self._paint_status()
+            return
+        try:
+            self.cfg = self.colors.set(on)
+        except Exception as e:
+            self.color_var.set(not on)
+            self._gs_note = f"바꾸지 못했습니다: {type(e).__name__}"
+            self._paint_status()
+            return
+        if not on:
+            note = "브리티 색 표시 끔"
+        elif _os.environ.get("MEUM_DEMO"):
+            note = "시연 중에는 브리티에 색을 칠하지 않습니다"
+        elif not self.colors.running:
+            note = "브리티 쪽지를 읽지 않게 설정되어 있어 색을 칠하지 않습니다"
+        else:
+            note = "브리티 받은 쪽지함에 마감 색을 표시합니다"
+        self._gs_note = note
+        self._paint_status()
 
     def _toggle_pin(self):
         v = not bool(self.cfg.get("widget_always_on_top", True))
@@ -968,6 +1062,9 @@ class Widget:
             self._sig = sig
         else:
             self._sig = None
+        # 완료·되돌리기·새로 정리한 것이 브리티 색에도 곧바로 보이게
+        if getattr(self, "colors", None):
+            self.colors.changed()
 
         for w in self.body.winfo_children():
             w.destroy()

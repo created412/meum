@@ -25,6 +25,7 @@ HIDDEN = [
     "tkinter", "tkinter.filedialog", "tkinter.messagebox", "tkinter.ttk",
     "sqlite3", "calendar", "winsound",
     "meum.doctor", "meum.watcher",       # 필요할 때만 불러오므로 명시한다
+    "meum.overlay", "meum.coread",       # 브리티에 색 표시 · 여신 쪽지 함께 읽기
     # Google 캘린더
     "win32com", "win32com.client", "pythoncom",     # 휴대폰 전송(MTP)
     "googleapiclient", "googleapiclient.discovery", "googleapiclient.http",
